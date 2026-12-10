@@ -29,6 +29,10 @@ Wire everything into `schuberth-dfu update`:
 
 ## Hardware validation checklist (first run, SC2)
 
+*(Written 2026-10-13 against the then-current mesh-flow hypothesis; the
+real SC2V2 flow differed — the DONE comment above and findings.md "SC2V2
+vendor flow — LIVE VERIFIED" supersede it. Kept as history.)*
+
 1. `sudo cp udev/99-schuberth-dfu.rules /etc/udev/rules.d/ && sudo udevadm control --reload`, replug
 2. Terminal A: `dmesg -w`; terminal B: `watch -n1 lsusb -d 092b:`
 3. `schuberth-dfu detect` → expect `SC2 PID 0x3170 family=csr`
@@ -65,3 +69,9 @@ Wire everything into `schuberth-dfu update`:
   region: per image NOP/0x05/0x06*/0x07/0x08, and every phase must be
   re-armed with 0x0F on B (without it the next image's 0x06 -> status 2).
   Attempt 11 runs that exact vendor sequence.
+- 2026-12-10 (state note): that "attempt 11" mesh model was later
+  disproved; csr11 updated the device 2.3.2.1 → 2.4.0.0 with the
+  transport-B vendor-exact flow (see comment above). Packaged CLI
+  verified on hardware up to the SKIP path + device-ID guard; the
+  `--force` full re-flash (`make regression`) remains the one open
+  item for this ticket.

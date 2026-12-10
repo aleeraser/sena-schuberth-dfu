@@ -12,3 +12,6 @@ __pycache__/
 
 # vendor firmware containers (downloaded; SHA-256s recorded in findings.md)
 firmware/
+
+# helper scripts, test tools, logs (AGENTS.md convention)
+local/

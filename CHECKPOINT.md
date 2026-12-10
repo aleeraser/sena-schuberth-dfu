@@ -1,4 +1,7 @@
-# CHECKPOINT — SC2V2 live-flashing session (2026-10-18/19)
+# CHECKPOINT — SCHUBERTH Linux updater: working state
+
+Updated 2026-12-10. Repo clean at `bae2590` (= tag `v0.1.0`, pushed);
+SC2V2 unit updated on hardware 2026-10-19, unplugged since.
 
 Self-contained takeover state. If you read only one file, read this;
 `docs/analysis/findings.md` is the curated RE knowledge base, this file
@@ -29,7 +32,8 @@ a PRISM; 07 (Airoha block table) is answered.
 ```bash
 cd /home/alessandro/git/reverse-engineer/schuberth-firmware-updater
 # DURABLE venv (installed 2026-10-20): ~/.venvs/schuberth  (make venv)
-# /tmp/opencode/venv-schuberth also exists but /tmp gets wiped — prefer:
+# /tmp/opencode/venv-schuberth was wiped since (Dec 2026) — the durable
+# env above is the only one:
 ~/.venvs/schuberth/bin/schuberth-dfu version
 make test          # pytest with the durable venv
 make ui            # web UI on :8737    |  make demo = simulated devices :8791
@@ -77,8 +81,9 @@ commands; the vendor app needs it too.
 - Key function: `threadMethodUpdate:` 0x100032b60–0x100060e4a (189 KB!).
   **Never decompile it whole** (user killed Hopper over RAM); use local
   capstone (`tools/re/disfunc.py <bin> <start> <end>`) and awk slices of
-  the pre-dumped listing `/tmp/opencode/threadMethodUpdate.asm`
-  (regenerate: disfunc.py whole range into a file if missing).
+  a pre-dumped listing (the old `/tmp/opencode/threadMethodUpdate.asm` is
+  gone with the /tmp wipe — regenerate: `disfunc.py <bin> 0x100032b60
+  0x100060e4a > local/tmu.asm`).
   CFString refs: `tools/re/cfstr.py <bin> ADDR…`.
 - It is NOT table-driven: `jmp 0x100038cf8` = function epilogue
   (check-cancel → return or continue at 0x10003a781). The code is
@@ -94,7 +99,9 @@ as ~12-B reports: `[02 echo result payload…]` (result 0 = OK).
 - 0x01 → version `02 03 02 01` = 2.3.2.1. 0x0F (session start) →
   **status 2 usually, sometimes 0** (after certain states; meaning of 2
   unknown, vendor tolerates). 0x06/0x07/0x08 ACK but are **inert** for
-  flashing (update1 proved B-side writes don't apply anything).
+  flashing (update1 proved B-side writes don't apply anything). *(Wrong:
+  that was the wrong-framing artifact — with `[01 06 lenBE16 data]` B-side
+  writes DO apply, csr11. 0x0F's status 2 = not implemented on 0x3217.)*
 - Kernel hidraw is broken for this device (descriptor typo `96 FE 03`
   where 0x3F6=1014… meant → kernel truncates writes to 1 byte;
   GET_REPORT refused) → **pyusb raw backend** `schuberth_dfu/rawusb.py`.
@@ -203,35 +210,38 @@ skipped: `jne 0x10005d2b0`) → **image loop 0x10005d2b0–0x10005d4cf**
 PID chains → 0x10005f1e2 (0x08 [01 08 00] if did_any; sleep 1) →
 0x100060274 final (reopen handles, re-read versions).
 
-## 7. Working-tree state at checkpoint time
+## 7. Repo state and next steps (as of 2026-12-10)
 
-Committed with this update: rewritten `schuberth_dfu/sc2flow.py` SC2V2 flow
-(session handshake + B-side CSR download for types 0/1, mesh loop now only
-for type-3 submesh), updated `sim.FakeSc2V2` (staging/commit/power gate),
-rewritten sc2v2 tests (35 pass + selftest), `tools/re/csr_download.py`
-(chunked staging driver), `tools/re/csr_full.py` (vendor-exact sequence,
-aborts safely before flash when the session is refused), `firmware/`
-gitignored, image re-downloaded to `firmware/sc2v2-2.4.0.0.img`.
-
-Live CLI on our unit now prints exactly:
-`SC2V2 flow failed: device refused the update session (cmd 0x20). The
-headset's main system must be powered on with a working battery…`
+Everything is committed and pushed (HEAD = `bae2590` = tag `v0.1.0`);
+working tree clean. Since the csr11 hardware success came: tickets
+07/08/09/10 answered (block-table semantics, SC1 flow + `update_sc1`,
+QCC flow + `update_qcc` + APPUHDR5 grammar, PRISM decoded as disk-copy),
+the device-ID safety guard (`container.assert_matches_device`, enforced
+in CLI and UI before any device access), web UI + demo mode
+(`tools/ui_demo.py`) + README screenshot, Makefile, durable venv.
+Behavior on the (now 2.4.0.0) unit, verified 2026-10-20 through the
+packaged CLI: same-version run logs `main: VERSION IS SAME, UPDATE SKIP`;
+a foreign-model image is rejected with `refusing to flash: firmware
+image is for device 0x…`.
 
 ### Next steps (in order)
 1. **Open**: `make regression` (= packaged CLI `update --force` on the
    SC2V2, ~5 min) — the one remaining proof that the *product code
    path* (not just the identical replay script) can flash. Headset was
-   unplugged as of 2026-10-20 evening; plug it in and run. Expect full
-   staging of all 3 images, commits status 0, reboot, "main version
-   now: 2.4.0.0".
+   unplugged as of 2026-10-20 evening (still absent 2026-12-10); plug
+   it in and run. Expect full staging of all 3 images, commits status 0,
+   reboot, "main version now: 2.4.0.0".
 2. SC1 hardware whenever available (0x5622/0x5623/0x5624 or SC1M
    0x6400): `schuberth-dfu update --image firmware/sc1a-2.1.1.img --yes`
    — the flow is the ticket-08 static model (`update_sc1`); watch for
    0x21/0x50/0x20 replies (status 0 expected; abort is vendor-exact
    behavior on refusal). Closes the last SC1 unknown.
-3. Offline (unblocked): ticket 09 PARTDATA grammar, 10 PRISM (its
-   handshake region 0x10004bb8c–0x10005f1e2 + BT transport angle),
-   07 block-table research.
+3. QCC/UCOM hardware whenever available (0x3340/0x3341/0x3420/0x3430):
+   `update_qcc` model (ticket 09) — aborts before flash if the
+   ENTER_DNLD/0x0E replies disagree, so first contact is safe.
+4. PRISM hardware (0x3020): capture the wrapper→drop-file transform
+   (ticket 10 ## Answer); until then FAMILY_PRISM stays intentionally
+   unwired in the CLI.
 
 ## 8. Code map (`schuberth_dfu/`)
 
@@ -273,8 +283,9 @@ headset's main system must be powered on with a working battery…`
 - `cli.py`: subcommands detect/check/download/version/update; SC2V2
   dispatch opens RawHandle(0x3217)+RawHandle(0x3220), passes
   `mesh_reopen=lambda: RawHandle(0x3220)`.
-- Tests: `tests/` — 32 pass offline (sim-based), incl. reopen/retry
-  paths. Run: `/tmp/opencode/venv-schuberth/bin/python -m pytest -q`.
+- Tests: `tests/` — 55 pass + 1 skip offline (sim-based), incl.
+  reopen/retry, guard (assert_matches_device) and UI-API paths.
+  Run: `make test` (durable venv).
 
 ## 9. Operational gotchas
 
@@ -300,8 +311,8 @@ headset's main system must be powered on with a working battery…`
 - Commit style: lowercase, meaningful topic prefix (not generic
   `feat:`); license (GPL-3.0-or-later) is first in history — never
   rewrite it later. Vendor binaries gitignored.
-- Issues: `.scratch/linux-updater/issues/` (01–07, 11 done/nearly;
-  **06 = this live validation**, has running commentary log appended;
-  08 SC1, 09 PARTDATA grammar, 10 PRISM/QCC partition deferred).
+- Issues: `.scratch/linux-updater/issues/` — 01–09 and 11 done (06 =
+  the live validation, running commentary log appended; 07/08/09 carry
+  `## Answer`); 10 answered, Status: blocked on PRISM hardware.
 - `docs/analysis/findings.md` = curated conclusions (updated through
   §5 above); this file = live working state. Keep both current.

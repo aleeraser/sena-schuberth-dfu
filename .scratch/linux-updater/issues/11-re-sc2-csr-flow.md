@@ -47,3 +47,10 @@ Key facts:
 - 2026-10-13: decoded offline from local capstone listing
   (/tmp/opencode/sc2_flow.asm, transport_helpers.asm) + cfstr.py chained-fixup
   string resolver. No Hopper whole-function decompilation used.
+- 2026-12-10 (correction): the Answer above was written before live
+  validation. For SC2V2 (0x3217) it is superseded by findings.md
+  "SC2V2 vendor flow — LIVE VERIFIED": no 0x0F phase, no Find Mesh, no
+  transport C — just per-image 0x05/0x06/0x07 over 0x3217 and one 0x08.
+  The 0x20/0x22/0x21 session cmds + 0x0E belong to the PRISM family.
+  For classic SC2 (0x3170) the model here remains unverified (old
+  `update_sc2` kept for history).

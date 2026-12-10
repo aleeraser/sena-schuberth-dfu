@@ -9,26 +9,34 @@ SCHUBERTH/HJC or SENA Technologies. All trademarks belong to their owners;
 vendor firmware is not distributed here (installers are gitignored, with
 their SHA-256s recorded in findings.md).
 
-**Status: partially hardware-validated.** Detection, manifest lookup,
-firmware download + container verification, and the update flows are
-implemented and unit-tested against simulated devices. The SC2V2
-(092b:3217 + 092b:3220) transport and command framing are confirmed on
-live hardware (2026-10-18, see findings.md "Live SC2V2 USB topology");
-the SC2V2 update runs over raw USB because the vendor's HID report
-descriptors are malformed and the Linux kernel HID stack cannot drive
-them. Other device families remain untested on hardware.
+**Status: SC2V2 supported (hardware-verified); other families
+implemented from the vendor binary, awaiting their hardware.** A real
+SC2V2 (092b:3217 + 092b:3220) was updated **2.3.2.1 → 2.4.0.0** with
+the vendor-exact flow (2026-10-19, see findings.md "SC2V2 vendor flow —
+LIVE VERIFIED"). The SC2V2 update runs over raw USB because the vendor's
+HID report descriptors are malformed and the Linux kernel HID stack
+cannot drive them. Detection, manifest lookup, firmware download +
+container MD5 verification, a device-ID safety guard (an image built for
+a different model is refused before the device is touched), the CLI and
+the web UI are tested. SC1, QCC/UCOM and Airoha flows are static-model +
+sim-tested; PRISM is decoded (a disk-drop update) and its flashing is
+intentionally not wired until hardware is available. Tagged `v0.1.0`.
 
 ## Install (dev)
 
 ```
-python3 -m venv .venv && . .venv/bin/activate
-pip install -e .[dev]
+make venv    # python3 -m venv ~/.venvs/schuberth + pip install -e .[dev]
 ```
+
+(or any venv you like: `python3 -m venv .venv && . .venv/bin/activate &&
+pip install -e .[dev]`). The Makefile's other targets — `make test`,
+`selftest`, `ui`, `demo` (UI without hardware), `detect`, `regression`,
+`udev` — all use `~/.venvs/schuberth`.
 
 For device access: `pip install hidapi pyusb`, plus the udev rule:
 
 ```
-sudo cp udev/99-schuberth-dfu.rules /etc/udev/rules.d/
+make udev    # sudo install udev/99-schuberth-dfu.rules + reload
 # make sure your user is in the plugdev group
 ```
 
@@ -46,8 +54,9 @@ schuberth-dfu check SC2 --all-revisions
 schuberth-dfu download SC2 -o sc2.img  # download + verify all MD5s
 schuberth-dfu version                # live versions (SC2V2, read-only)
 schuberth-dfu update --image sc2.img --yes   # flash connected device
-schuberth-dfu ui                    # local web UI (device list + update)
-schuberth-dfu selftest       # run both update flows against simulated devices
+                                     # (same version -> SKIP; --force re-flashes)
+schuberth-dfu ui                     # local web UI (device list + update)
+schuberth-dfu selftest               # update flows against simulated devices
 ```
 
 ## Graphical interface
@@ -91,7 +100,11 @@ SCHUBERTH_TEST_IMGS=/path/st1.img:/path/sc2.img pytest
 ## Safety
 
 Flashing firmware can brick a headset. This project is unofficial; only
-proceed on your own risk. Never unplug power during an update.
+proceed on your own risk. Never unplug power during an update. As a
+first line of defense the tool refuses any image whose container
+`device_id` does not match the connected device's PID (verified pairing:
+SC2-v1.5→0x3170, SC2V2-v2.4→0x3217, SC1A→0x5622, SC1M→0x6400,
+UCOM3→0x3340).
 
 ## License
 

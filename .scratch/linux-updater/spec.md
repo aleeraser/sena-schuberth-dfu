@@ -1,6 +1,8 @@
 # Spec: Linux firmware updater for SCHUBERTH/SENA headsets (`schuberth-dfu`)
 
-Status: draft
+Status: v1 delivered for SC2V2 (hardware-verified, tag v0.1.0); rest of
+the plan below is done or superseded — current state and open items in
+CHECKPOINT.md §7 and findings.md "Unknowns / next steps"
 Related analysis: `docs/analysis/findings.md`, `docs/analysis/pid-catalog.csv`
 
 ## Problem

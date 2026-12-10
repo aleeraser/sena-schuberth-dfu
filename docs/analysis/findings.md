@@ -213,6 +213,10 @@ Observed in the "Airoha BT Update Start" flow (0x10003bd6c–0x10003c3e3):
 start → `0x06` chunks (vendor writes via 90ac write-only, no per-chunk
 reply wait) → `0x07` run-loader (commit) → `0x08` reboot. No 0x5B, no
 0x0A — 0x5B on 0x3220 answers status 2.
+*(Superseded 2026-10-19: the BBBBB branch for 0x3217 does NOT enter
+0x10004139c — it reaches 0x10005d2b0 (transport-B image loop, see "SC2V2
+vendor flow — LIVE VERIFIED"). The 0x10004139c mesh loop is real but for
+QCC-mesh PIDs (0x3160/0x3220 devices), not for the SC2V2 update.)*
 
 - Per-chunk **CRC-16/CCITT (poly 0x1021, MSB-first table @0x10016a980, init 0)**
   appended implicitly: device returns its CRC at reply[4..5] (LE); host compares,
@@ -341,7 +345,9 @@ transform unresolved until hardware is available. The 0x55xx handshake
 region is NOT the PRISM flow (earlier guess corrected). See ticket 10
 ## Answer.
 
-## SC1 family flow (ticket 08, 2026-10-20) [derived from threadMethodUpdate: exclusion chain 0x1000443a0–0x1000446c0 → 0x1000446c6; static model, live test pending]SC1A (0x5622) / SC10U (0x5623) / SC1S (0x5624) — plus the 0x55xx/0x30xx/
+## SC1 family flow (ticket 08, 2026-10-20) [derived from threadMethodUpdate: exclusion chain 0x1000443a0–0x1000446c0 → 0x1000446c6; static model, live test pending]
+
+SC1A (0x5622) / SC10U (0x5623) / SC1S (0x5624) — plus the 0x55xx/0x30xx/
 0x6210/0x6400/0x53xx/0x59xx Sena lines — join the generic continuation
 at **0x1000446c6**: open slot-0 handle (sub_1001086ec) → optional aux
 "Airoha-style" slot-1 handle (sub_100108544, guarded) → `0x01` version
@@ -511,8 +517,13 @@ Connected SC2V2 enumerates as a composite with **two** HID interfaces:
   SET_REPORT control transfers. Two vendor collections, both 61-byte data:
   usage page 0xFF00/usage 1 → Out id1 / In id2; usage page 0xFF13/usage 1 →
   Out id6 / In id7. This is exactly what `sub_100108544` ("airoha mesh
-  pid[%04X]", usage page 0xFF00, usage 1) opens — the SC2V2's DFU path is
-  the **Airoha transport A on 0x3220**, not transport B on 0x3217.
+  pid[%04X]", usage page 0xFF00, usage 1) opens.
+  *(Superseded conclusion from this section: "the SC2V2 DFU path is the
+  Airoha transport A on 0x3220, not transport B on 0x3217" — WRONG. Per
+  the LIVE VERIFIED flow above, all container images stage over
+  transport B on 0x3217; 0x3220 carries no vendor update traffic on this
+  product. The topology facts themselves (endpoints, descriptors,
+  collections) remain correct and are used by `version`/airodfu.)*
 - The headset powers off its BT side when the USB cable is attached
   (charging/USB mode); the Airoha chip is bus-powered and 0x3220 stays
   present — this is the state the vendor updater operates in.
@@ -545,8 +556,12 @@ same buffer).
 - hidapi cannot drive these devices (ID-byte handling + kernel truncation);
   the CLI needs a pyusb backend with kernel-driver detach (root).
 
-**CORRECTION (2026-10-19, first live flash attempt) [observed]:** the
-above interpretation was wrong. Writing SC2.img+vp.bin as 0x06 chunks on
+**CORRECTION (2026-10-19, first live flash attempt) [observed]:** *(partly
+superseded the same day — see "SC2V2 vendor flow — LIVE VERIFIED": the
+container is NOT streamed through 0x3220, and B-side 0x06/0x07 are NOT
+inert once the length field is framed correctly; the "battery/power
+gate" conclusion from this state was a PRISM-branch misread.)*
+The above interpretation was wrong. Writing SC2.img+vp.bin as 0x06 chunks on
 0x3217 and committing with 0x07+0x08 was fully ACKed (status 0) but did
 **not** change the firmware (still 2.3.2.1 after reboot+replug); a bare
 0x07 never re-enumerates. The vendor's SC2V2 branch (BBBBB → je
@@ -572,23 +587,31 @@ status 2 too). After the block completes the **0x3220 interface
 re-enumerates** (apply-reset; gone ~5 s) — the vendor re-opens after
 every block (retry loop 0x10003c204). Transport B stays alive through
 all of this; main version still reads 2.3.2.1 until the whole flow +
-reboot completes.
+reboot completes. *(Status 2026-12-10: a real, reproducible device
+behavior — but NOT part of the SC2V2 vendor update flow; kept as
+characterization of the 0x3220 mesh side.)*
 
-## Unknowns / next steps
+## Unknowns / next steps (state 2026-12-10)
 
-- ~~SC2V2 (0x3217) flow retarget~~ — resolved 2026-10-18: DFU path is
-  the Airoha transport A on 0x3220 (cmd 5/6/8/0x0A per block, block idx
-  = container image index); implemented in `sc2flow.update_sc2v2`.
-  The 0x3217 interface's role (BT side? legacy?) still unclear.
-- Exact phase→image mapping for SC2 (which container image goes in which
-  0x0F phase; mesh .ldr vs main CSR-dfu2 ordering) — needs a live trace or
-  deeper CFG of the dispatcher thunks 0x100038cf8/0x100038cff.
-- Exact block-table semantics inside the AB156x loader blob (which u32s drive
-  BLOCK id/type/address/version) — decode by diffing several images.
-- Full command sequence for RUN_LOADER/erase in the 60S flow.
-- Device settings read/write protocol (secondary feature; 0xFC/0xC2 framing).
-- Windows FTDI/CSR path details (older SC1 via DFUEngine.dll BCSP).
-- SC1A/SC1S (0x5622/0x5624) update flow on macOS (which helper family drives them).
+All offline research questions are resolved (tickets 01–11; the earlier
+entries in this section were superseded — see the family sections above).
+What remains is hardware-gated:
+
+- Packaged-CLI regression on the SC2V2 (`make regression`, `update
+  --force`): the identical flow flashed via the replay script; the
+  product code path is proven only up to SKIP on hardware.
+- Live validation of the static models: SC1 family (`update_sc1`, incl.
+  the 0x21/0x20 session cmds on real SC1 fw), QCC family (`update_qcc`,
+  incl. ENTER_DNLD + final-chunk 0x0E), Airoha family (transport-A
+  block loop, never yet run on a real Airoha-only device), classic SC2
+  0x3170 (old `update_sc2` model, unverified).
+- PRISM: wrapper→drop-file transform (ticket 10 ## Answer) — needs a
+  live capture; FAMILY_PRISM update stays unwired until then.
+
+Parked by choice (no benefit without cause): `APPUPFTR` keyed-hash
+algorithm (device-side verification passes with images forwarded
+intact), AB156x loader `File` TLV schema (images forwarded intact),
+device settings 0xFC/0xC2 BT protocol, Windows DFUEngine BCSP path.
 
 ## Method notes
 
