@@ -20,8 +20,11 @@ cannot drive them. Detection, manifest lookup, firmware download +
 container MD5 verification, a device-ID safety guard (an image built for
 a different model is refused before the device is touched), the CLI and
 the web UI are tested. SC1, QCC/UCOM and Airoha flows are static-model +
-sim-tested; PRISM is decoded (a disk-drop update) and its flashing is
-intentionally not wired until hardware is available. Tagged `v0.1.0`.
+sim-tested; the classic SC2 (0x3170) provably shares the verified
+0x3217 staging path (dispatch gate 0x10004bb7f). PRISM is fully decoded
+as a disk-copy update and its **stage 1 (wrapper split + MSC drop-file)
+is implemented** (`schuberth-dfu prism`); the stage-2 Bluetooth
+component stays unwired until hardware is available. Tagged `v0.1.0`.
 
 ## Install (dev)
 
@@ -58,6 +61,9 @@ schuberth-dfu update --image sc2.img --yes   # flash connected device
                                      # (same version -> SKIP; --force re-flashes)
 schuberth-dfu ui                     # local web UI (device list + update)
 schuberth-dfu selftest               # update flows against simulated devices
+schuberth-dfu prism --image prism.img  # PRISM stage 1: split wrapper and
+                                     # drop the camera image on its MSC
+                                     # volume (--split-only, --volume, --yes)
 ```
 
 ## Graphical interface
@@ -82,13 +88,13 @@ Product names are the internal catalog keys (see
 
 | Product | PID | Family | Status |
 |---|---|---|---|
-| SC2 | 0x3170 | CSR | flow implemented (experimental, untested on hw) |
+| SC2 | 0x3170 | CSR | alias of the hw-verified 0x3217 staging flow (dispatch-proven statically; no unit tested yet) |
 | SC2V2 | 0x3217 | CSR | **updated a live device 2.3.2.1 → 2.4.0.0 → 2.5.0.0** (vendor-exact flow; 2.5.0.0 through `schuberth-dfu update`) |
 | SC1A / SC10U / SC1S | 0x5622 / 0x5623 / 0x5624 | SC1 | static vendor model implemented + sim-tested; live hw test pending |
 | SC1M | 0x6400 | SC1 | same generic flow (device_id from its v1.1 container); hw test pending |
 | ST1/S1/M1 EVO/C30/… | various | Airoha | command+block loop implemented (untested on hw) |
 | UCOM3/3HD/6R/7R | 0x3340/0x3341/0x3430/0x3420 | QCC | static vendor model + APPUHDR5 grammar; hw test pending |
-| PRISM | 0x3020 | disk-copy | container decoded; update = drop-file copy to MSC volume — flow intentionally not wired yet (needs hw) |
+| PRISM | 0x3020 | disk-copy | fully decoded; **stage 1 implemented** (`schuberth-dfu prism`: raw split + drop to MSC volume); stage-2 BT component pending hw |
 
 ## Tests
 

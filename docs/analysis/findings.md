@@ -343,19 +343,67 @@ anything we tried; device-side verification). Flow: `0x01` → `0x03
 [B][0..9] step logs. Implemented `update_qcc` (family qcc = 0x3340/
 0x3341/0x3420/0x3430), sim-tested only; see ticket 09 ## Answer.
 
-## PRISM = disk-drop updates (ticket 10, 2026-10-20) [answered from binary strings + live sample; implementation intentionally unwired, needs hardware]
+## PRISM = split wrapper + MSC drop-file (ticket 10, FULLY DECODED offline 2026-12-13) [derived from threadMethodUpdate: 0x100058f03–0x100059142, -updatePrismFirmware 0x100017a80, getPrismDiskPathWithDevice: 0x100111945, ficr loader 0x10010f6ab; stage 1 implemented, stage 2 hw-gated]
 
-PRISM (0x3020) is NOT updated over a packet transport: the app copies
-drop-files (`__prism_dfu_bluetooth__.img`, `__prism_firmware__.bin`) to
-the device's USB mass-storage volume (same scheme as the Sena camera
-line: `__10c_firmware__.bin`/`AmbaSysFW_*`/`MISC/version.conf`; helpers
-getPrismDiskPathWithDevice:/checkPrismUpdateComplete/endPrismUpdate).
-Download artifact wrapper decoded (`parse_prism_update_image`): version
-string, pid 0x3020, 2 tiled components (0x131F14 + 0xC8C000 == file
-size), `CSR-dfu2` BT sub-image named "PRISM#3020". Wrapper→drop-file
-transform unresolved until hardware is available. The 0x55xx handshake
-region is NOT the PRISM flow (earlier guess corrected). See ticket 10
-## Answer.
+PRISM (0x3020) is NOT updated over a packet transport. Full vendor flow,
+traced to the instruction:
+
+1. `threadMethodUpdate:` (0x100058f03) loads the downloaded wrapper with
+   the file loader sub_10010ebf8 (devtype `ecx=0x3020`), creates
+   `<bundle>/SCHUBERTHBluetoothDeviceManagerArchive/`
+   (createDirectoryAtPath:, pool 0x100249ee0), and writes the two
+   components with `[NSData initWithBytes:(base+[hdr+0x2C])
+   length:[hdr+0x30]]` + `createFileAtPath:` — **raw wrapper slices,
+   no transform at all** (this settles the Oct "transform unresolved"
+   note):
+   `__prism_dfu_bluetooth__.img` = [0x64, 0x64+0x131EB0) (starts
+   `CSR-dfu2`), `__prism_firmware__.bin` = [0x131F14, +0xC8C000).
+   Verified byte-exact against firmware/prism-1.0.0.0.img (14409492 B
+   tiled exactly).
+2. It then parses the BT slice with the ficr loader 0x10010f6ab
+   ("PRISM#3020"): ficr files = 16-B header (magic `CSR-dfu2`, u16 ver
+   3, u32 payload size, then name at +0x10) + payload + trailing
+   CRC32 over everything before it ("img 1 Filesize [%zu], fikr[%s]").
+3. `-updatePrismFirmware` (0x100017a80, called when deviceTarget ==
+   0x3020 at 0x10005f7d6) MOVES `Archive/__prism_firmware__.bin` to
+   `<volume>sac10_100.bin`; the volume is the mounted MSC filesystem
+   that has **`prism.bin` at its root** (getPrismDiskPathWithDevice:
+   enumerates volumes building `%@/%@`, marker pool 0x100249ef8).
+   NSLog "FILE OK 2"/"ERROR". The camera (Ambarella) auto-flashes from
+   that file, powers off; the dialog says replug and power on.
+4. Stage 2 (Bluetooth image): after reconnect the PRISM is staged by
+   the same code paths (dispatch chain 0x1000445xx lists camera PIDs
+   0x3030/0x3032/0x3040/0x3050/0x3060 → SC1-style branch 0x1000446c6;
+   the gate 0x10004bb7f diverts 0x3060/0x55xx to the 0x2001/0x2201
+   reboot branch). Which PID a reconnected PRISM shows, and the exact
+   BT-staging command order, need live hardware.
+
+Same scheme for the whole Sena camera line (filename pool 0x100249ee0–
+0x100249fd8): 10C `__10c_firmware__.bin`/`10C.VER`/`FWCARCAM.bin`,
+10CPro `SD_10CPRO.bin`, 50C `AmbaSysFW_50C.bin`, KCA-HX7C, X1PRO
+`SD_X1PRO.bin`, WIM `__wim_bluetooth_fw__.dfu` — with
+`MISC/version.conf` read for versions.
+
+Implementation: `schuberth_dfu/prism.py` (stage 1: split + marker check
++ drop, copy instead of vendor's move) and `schuberth-dfu prism`
+(--split-only / --volume / auto-detect). `checkPrismUpdateComplete` is
+declared in a protocol but has no implementation or call sites in the
+macOS x86_64 binary (dead there). The earlier "0x55xx handshake is the
+PRISM flow" guess stays corrected: it is the 0x2001/0x2201 reboot branch.
+
+## Classic SC2 0x3170 dispatch (settled offline 2026-12-13) [derived from threadMethodUpdate: gate 0x10004bb7f]
+
+`cmp deviceTarget, 0x3060; jne 0x10005d2b0` — only 0x3060 (plus
+0x5510/0x5580/0x5570/0x5576 falling through earlier compares) leaves
+for the 0x10004bb85 branch; **0x3170 reaches the same staging branch
+0x10005d2b0 that was live-verified on 0x3217**, and inside it is not in
+the mesh-skip list (0x10005d381), so it stages ALL container images
+exactly like SC2V2. Its only 0x3170/0x3260-specific code after staging
+is the unit-language set (0x10005d4f1 → 0x10005d590,
+`bt_set_unit_language:with:`; 0x3320 UCOMs use the `..._ucom:with:`
+variant). `update_sc2` is therefore an alias of `update_sc2v2`; the old
+transport-C mesh-loop model is removed (git history keeps it). No SC2
+unit was ever available to us, so this remains static-only.
 
 ## SC1 family flow (ticket 08, 2026-10-20) [derived from threadMethodUpdate: exclusion chain 0x1000443a0–0x1000446c0 → 0x1000446c6; static model, live test pending]
 
@@ -603,21 +651,23 @@ reboot completes. *(Status 2026-12-10: a real, reproducible device
 behavior — but NOT part of the SC2V2 vendor update flow; kept as
 characterization of the 0x3220 mesh side.)*
 
-## Unknowns / next steps (state 2026-12-13)
+## Unknowns / next steps (state 2026-12-13, evening)
 
 All offline research questions are resolved (tickets 01–11; the earlier
 entries in this section were superseded — see the family sections above).
-The SC2V2 packaged path is now hardware-proven as well (2.4.0.0 →
-2.5.0.0 through `schuberth-dfu update`, 2026-12-13). What remains is
-hardware-gated:
+The SC2V2 packaged path is hardware-proven (2.4.0.0 → 2.5.0.0 through
+`schuberth-dfu update`, 2026-12-13). PRISM stage 1 (wrapper split + MSC
+drop) is decoded and implemented offline; classic SC2 0x3170 dispatch is
+settled statically. What remains is hardware-gated:
 
 - Live validation of the static models: SC1 family (`update_sc1`, incl.
   the 0x21/0x20 session cmds on real SC1 fw), QCC family (`update_qcc`,
   incl. ENTER_DNLD + final-chunk 0x0E), Airoha family (transport-A
-  block loop, never yet run on a real Airoha-only device), classic SC2
-  0x3170 (old `update_sc2` model, unverified).
-- PRISM: wrapper→drop-file transform (ticket 10 ## Answer) — needs a
-  live capture; FAMILY_PRISM update stays unwired until then.
+  block loop), classic SC2 0x3170 (alias of the verified flow — static
+  proof only).
+- PRISM stage 2: reconnected-device PID + BT-image staging command
+  order, and completion polling (`checkPrismUpdateComplete` is dead on
+  macOS); stage-1 drop naming (`sac10_100.bin`) is static-only proven.
 
 Parked by choice (no benefit without cause): `APPUPFTR` keyed-hash
 algorithm (device-side verification passes with images forwarded

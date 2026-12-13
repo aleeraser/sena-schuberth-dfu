@@ -13,7 +13,7 @@ is the *working* state including dead ends and the live experiment log.
 
 Reverse-engineer the SCHUBERTH Bluetooth Device Manager (Windows NSIS
 setup.exe + macOS .pkg, no Linux version) and build a Linux updater.
-The Python package `schuberth_dfu` is complete and unit-tested (56 tests
+The Python package `schuberth_dfu` is complete and unit-tested (59 tests
 pass offline) and ships a **local web UI** (`schuberth-dfu ui`) mirroring
 the vendor app's flow (recognition -> firmware-check -> precaution ->
 update with live log; verified end-to-end against the real device). A
@@ -27,8 +27,12 @@ gate" and "session handshake" model was a misread — the 0x20/0x21/0x22/
 per-image `0x05 [2=flag] / 0x06 chunks / 0x07` loop for ALL container
 images over the 0x3217 interface, one `0x08` at the end (details §5/§6).
 Remaining work is hardware-gated: live validation of the SC1 (08) and
-QCC (09) models on real units, and the PRISM drop-file capture (10) on
-a PRISM; 07 (Airoha block table) is answered.
+QCC (09) models on real units, and the PRISM stage-2 BT component (10)
+on a PRISM; 07 (Airoha block table) is answered. Two offline results
+(2026-12-13 evening, findings.md): classic SC2 0x3170 reaches the same
+staging branch as 0x3217 (dispatch gate 0x10004bb7f — `update_sc2` is
+now an alias), and PRISM stage 1 (raw wrapper split + MSC drop-file)
+is decoded and implemented as `schuberth-dfu prism`.
 
 ## 2. Quickstart (fresh shell)
 
@@ -210,6 +214,18 @@ USB is plugged — that is simply how this family enters update mode.
   `sub_10012e68e` read = 67 B input report. Handle obj: {+0x00 IOHIDDevice,
   +0x10 error, +0x40 buffered file, +0x90 timeout}. `0x10013c855` =
   sleep(edi seconds).
+- Phase-Y dispatch (2026-12-13): gate 0x10004bb7f `cmp deviceTarget,0x3060;
+  jne 0x10005d2b0` — 0x3170 AND 0x3217 both take the live-verified
+  staging branch; only 0x3060 + 0x5510/0x5580/0x5570/0x5576 go to the
+  0x10004bb85 branch (FEATURE 0x2001, sleep, 0x2201). The earlier SC1
+  chain (0x1000446c6) additionally lists camera PIDs 0x3030-0x3060.
+- PRISM is a disk-copy device, not a packet one: wrapper components are
+  written RAW (no transform) to the app Archive dir, then
+  `__prism_firmware__.bin` is moved to `<volume>/sac10_100.bin`; the
+  volume is the MSC mount with `prism.bin` at its root. ficr sub-image
+  layout: 16 B header (`CSR-dfu2`, u16 ver 3, u32 size, name@0x10 e.g.
+  "PRISM#3020") + payload + trailing CRC32 (loader 0x10010f6ab).
+  Details + implementation: findings.md, `schuberth_dfu/prism.py`.
 
 ### Phase map for deviceTarget 0x3217 (verified 2026-10-19, live-verified)
 `0x10003e3dc` PID chain (0x3210–0x321C all → 0x10003e54d "BBBBB") →
@@ -219,16 +235,28 @@ skipped: `jne 0x10005d2b0`) → **image loop 0x10005d2b0–0x10005d4cf**
 PID chains → 0x10005f1e2 (0x08 [01 08 00] if did_any; sleep 1) →
 0x100060274 final (reopen handles, re-read versions).
 
+### 2026-12-13 (evening): PRISM + classic-SC2 settled offline (no device)
+
+Fully disassembled the remaining PRISM path in the x86_64 slice (llvm
+dump + ObjC metadata: method lists are absolute {sel,types,imp} triples
+in `__objc_const` — the earlier relative-offset scans were the wrong
+ABI). Result: wrapper→drop-file is a RAW slice copy (ticket 10 open
+question closed), the drop name is `sac10_100.bin`, volume marker
+`prism.bin`, and `checkPrismUpdateComplete` has no implementation on
+macOS. Also settled from the dispatch chains: 0x3170 == 0x3217 staging
+path (alias), camera PIDs 0x3030-0x3060 ride the SC1-style branch.
+Implemented + sim-tested: `schuberth_dfu/prism.py`,
+`container.split()`, `schuberth-dfu prism` (59 tests green).
+
 ## 7. Repo state and next steps (as of 2026-12-13)
 
-Local HEAD is ahead of `origin/main` (`bae2590` = tag `v0.1.0`): docs
-refresh `7fa82bd`, the silence fix `f699962`, and this note — pushing
-is Alessandro's call. 56 tests + `selftest` pass offline. Since csr11:
-tickets 07-10 answered (block-table semantics, SC1 flow + `update_sc1`,
-QCC flow + `update_qcc` + APPUHDR5 grammar, PRISM decoded as
-disk-copy), device-ID guard (`container.assert_matches_device`,
-enforced in CLI and UI before any device access), web UI + demo mode
-(`tools/ui_demo.py`) + README screenshot, Makefile, durable venv.
+`origin/main` is current (Alessandro pushed everything on 2026-12-13:
+v0.1.0 + `7fa82bd` docs + `f699962` silence fix + `9616914`/`fdf137c`).
+59 tests + `selftest` pass offline. Same day (evening): tickets closed
+out offline — PRISM stage 1 decoded + implemented (`prism.py`,
+`container.split()`, `schuberth-dfu prism`), classic SC2 0x3170
+re-dispatched as an alias of the live-verified flow, camera-PID chain
+corrected; uncommitted work sits on top until Alessandro pushes.
 
 The SC2V2 story is **closed**: on 2026-12-13 the unit went 2.4.0.0 →
 2.5.0.0 through the packaged CLI (`update --image
@@ -247,12 +275,18 @@ foreign-model image → `refusing to flash: firmware image is for device
 2. QCC/UCOM hardware whenever available (0x3340/0x3341/0x3420/0x3430):
    `update_qcc` model (ticket 09) — aborts before flash if the
    ENTER_DNLD/0x0E replies disagree, so first contact is safe.
-3. PRISM hardware (0x3020): capture the wrapper→drop-file transform
-   (ticket 10 ## Answer); until then FAMILY_PRISM stays intentionally
-   unwired in the CLI.
-4. Before letting anyone else use the tool: tag/push a release that
-   includes `f699962` — the silence fix matters on real hardware and
-   the `v0.1.0` tag predates it.
+3. PRISM hardware (0x3020): stage 1 (`schuberth-dfu prism`) is
+   implemented; on hardware confirm the drop-name/volume behavior, then
+   settle stage 2 — the PID the unit shows after the camera reflash and
+   the exact BT-image (`__prism_dfu_bluetooth__.img`) staging command
+   order through the SC1-style branch (ficr layout known, its block
+   table mapping is not).
+4. Classic SC2 (0x3170) whenever a unit appears: the alias flow is
+   static-proven only; first contact is guarded (device-ID check,
+   echo-matched acks, silence-tolerant reads).
+5. Before letting anyone else use the tool: tag/push a release that
+   includes `f699962` + the evening's prism/alias commits — the silence
+   fix matters on real hardware and the `v0.1.0` tag predates it.
 
 ## 8. Code map (`schuberth_dfu/`)
 
@@ -281,22 +315,29 @@ foreign-model image → `refusing to flash: firmware image is for device
   (session preamble 0x01/0x21/0x50 best-effort → hard 0x21 → 0x20;
   first-2-images cap; live hw test pending).
   **`update_qcc(...)`** = ticket-09 QCC model (ENTER_DNLD 0x03[2=5],
-  final-chunk 0x0E; hw pending). `update_sc2` = old unverified 0x3170
-  model, kept for history; `airo_ready`/`find_mesh_handle` serve it.
+  final-chunk 0x0E; hw pending). `update_sc2` = thin alias of
+  `update_sc2v2` (dispatch gate 0x10004bb7f: 0x3170 stages identically;
+  only the post-staging unit-language step differs, not needed).
+- `prism.py`: PRISM stage 1 (disk copy): `find_prism_volumes` (volume
+  with `prism.bin` at root), `write_archive` (split wrapper to both
+  slices), `stage1_drop` (marker-checked copy of the camera component to
+  `<volume>/sac10_100.bin`); BT component = stage 2, hardware-pending.
 - `ui.py` + `web/index.html`: stdlib local web UI (`schuberth-dfu ui`);
   injectable `UIState` (devices/versions/updater/checker/preparer) so the
   JSON API is fully tested against fakes; routes: GET `/`,
   `/api/state`, `/api/check?product=`; POST `/api/prepare` (manifest
   download), `/api/update` (single job slot, live log tail).
-- `sim.py`: FakeSc2V2 / FakeSc1 (`accept_session=False` = refuses the
-  session cmds) / FakeAiroha (sets reply length byte; handles
-  0x01/0x05/0x06/0x07/0x08/0x0A/0x5B) / FakeSc2 / build_container.
-- `cli.py`: subcommands detect/check/download/version/update; SC2V2
-  dispatch opens RawHandle(0x3217)+RawHandle(0x3220), passes
-  `mesh_reopen=lambda: RawHandle(0x3220)`.
-- Tests: `tests/` — 55 pass + 1 skip offline (sim-based), incl.
-  reopen/retry, guard (assert_matches_device) and UI-API paths.
-  Run: `make test` (durable venv).
+- `sim.py`: FakeSc2V2 (`silence`/`eof`/`busy_first_chunk`/`refuse_at`
+  knobs) / FakeSc1 (`accept_session=False` = refuses the session cmds) /
+  FakeAiroha (sets reply length byte; handles
+  0x01/0x05/0x06/0x07/0x08/0x0A/0x5B) / FakeSc2 (raw bulk echo device) /
+  build_container.
+- `cli.py`: subcommands detect/check/download/version/update/selftest/
+  ui/prism; CSR, SC1 and QCC updates all drive RawHandle (transport B)
+  on the device PID; Airoha keeps the hidapi `Handle`.
+- Tests: `tests/` — 59 pass + 1 skip offline (sim-based), incl.
+  reopen/retry/silence, guard (assert_matches_device), prism split/
+  drop and UI-API paths. Run: `make test` (durable venv).
 
 ## 9. Operational gotchas
 
@@ -324,6 +365,7 @@ foreign-model image → `refusing to flash: firmware image is for device
   rewrite it later. Vendor binaries gitignored.
 - Issues: `.scratch/linux-updater/issues/` — 01–09 and 11 done (06 =
   the live validation, running commentary log appended; 07/08/09 carry
-  `## Answer`); 10 answered, Status: blocked on PRISM hardware.
+  `## Answer`); 10 answered — stage 1 implemented 2026-12-13, stage 2
+  (BT component) blocked on PRISM hardware.
 - `docs/analysis/findings.md` = curated conclusions (updated through
   §5 above); this file = live working state. Keep both current.

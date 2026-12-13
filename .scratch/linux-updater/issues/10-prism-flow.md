@@ -1,9 +1,9 @@
 # 10 — PRISM flow (`__prism_dfu_bluetooth__.img`)
 
-Status: blocked
-Blocked by: PRISM hardware (research answered 2026-10-20; the
-wrapper→drop-file transform needs observation on a real device — see
-## Answer)
+Status: partially done (stage 1 implemented 2026-12-13)
+Blocked by: PRISM hardware for stage 2 only (the BT component after
+reconnect; the wrapper→drop-file transform was settled offline — see
+## Update)
 
 PRISM (PID 0x3020) uses the simple container (name@0x10 + CRC-32 footer,
 parser `sub_10010f6ab`) and its own transfer flow (region 0x100058000–
@@ -67,3 +67,25 @@ therefore intentionally not wired: `FAMILY_PRISM` stays "update flow not
 implemented" in the CLI. Next step when hardware is available: capture
 the drop files a Mac writes (or watch `checkPrismUpdateComplete`
 against `MISC/version.conf`) and implement a `prism_disk_update.py`.
+
+## Update 2026-12-13 (evening): transform settled offline, stage 1 implemented
+
+Full disassembly of `-updatePrismFirmware` (0x100017a80) and the PRISM
+block of `threadMethodUpdate:` (0x100058f03–0x100059142) shows **no
+transform**: the app writes the two wrapper components RAW into the
+Archive dir, then moves `__prism_firmware__.bin` to
+`<volume>/sac10_100.bin`, the volume identified by `prism.bin` at its
+root. `__prism_dfu_bluetooth__.img` = wrapper slice [0x64,
+0x64+0x131EB0) (verified byte-exact on the sample). 0x10010f6ab parses
+the BT slice's ficr: 16 B header (`CSR-dfu2`, u16 3, u32 size, name@0x10
+space-padded "PRISM#3020") + payload + trailing CRC32 — validation for
+staging, not a transform. `checkPrismUpdateComplete` is declared in a
+protocol but never implemented on macOS.
+
+Implemented (59 tests green): `container.PrismUpdateImage.split()`,
+`schuberth_dfu/prism.py` (volume find, archive write, `stage1_drop`),
+CLI `schuberth-dfu prism --image … [--split-only|--volume …|--yes]`.
+Stage 2 (BT image after the camera reflash) stays hw-gated: unknown PID
+on reconnect (camera PIDs 0x3030-0x3060 ride the SC1-style branch,
+0x1000445xx) and unknown staging-table mapping for the ficr slice (its
++0x1C holds the name's spaces, not a 0x20/0x138 block table).
