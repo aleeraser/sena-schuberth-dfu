@@ -25,7 +25,10 @@ _FAMILIES = {
                               # staging branch as 0x3217, statically)
     0x3217: FAMILY_CSR,       # SC2V2 (recovered from container model id)
     0x321B: FAMILY_QCC_MESH,  # QCC_SC2
-    0x3020: FAMILY_PRISM,     # PRISM
+    0x3020: FAMILY_PRISM,     # PRISM: drop-file update, `schuberth-dfu
+                              # prism`; ficr chain also lists camera PIDs
+                              # 0x3030/0x3032/0x3040/0x3050/0x3060
+                              # (0x1000445xx, product map unconfirmed)
     0x3340: FAMILY_QCC,       # UCOM3  (ticket 09: static model, hw test pending)
     0x3341: FAMILY_QCC,       # UCOM3HD
     0x3420: FAMILY_QCC,       # UCOM6R

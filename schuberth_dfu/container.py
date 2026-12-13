@@ -191,37 +191,60 @@ def parse_prism_container(data: bytes, expected_name: str,
 
 @dataclass(frozen=True)
 class PrismUpdateImage:
-    """PRISM-v1.0.0.0.img wrapper (ticket 10, decoded live from the server
-    sample): PRISM updates are NOT a packet protocol — the app copies
-    drop-files (`__prism_dfu_bluetooth__.img`, `__prism_firmware__.bin`)
-    onto the device's USB mass-storage volume (strings:
-    getPrismDiskPathWithDevice:, checkPrismUpdateComplete, endPrismUpdate,
-    MISC/version.conf; dialog: "Disconnect the USB cable from the PRISM /
-    Wait until the PRISM completes update and powers off / Connect USB
-    cable ... and then power on it"). This wrapper is the download
-    artifact the drop-files are derived from.
+    """PRISM download wrapper (ticket 10, fully decoded from the binary +
+    the live server sample). PRISM updates are NOT a packet protocol:
+    threadMethodUpdate (0x100058f03-0x100059142) loads the wrapper with
+    sub_10010ebf8 (devtype 0x3020) and writes the two components as RAW
+    slices (NSData initWithBytes:length: + createFileAtPath:, no
+    transform) into `<bundle>/SCHUBERTHBluetoothDeviceManagerArchive/`:
+
+      __prism_dfu_bluetooth__.img = [bt_off, bt_off+bt_slice_size)
+      __prism_firmware__.bin      = [main_offset, +main_size)
+
+    -updatePrismFirmware (0x100017a80) then moves
+    Archive/__prism_firmware__.bin to `<MSC volume>sac10_100.bin`, where
+    the volume is identified by `prism.bin` at its root
+    (getPrismDiskPathWithDevice: 0x100111945). The camera auto-flashes,
+    powers off; the dialog asks to replug. The BT component is parsed
+    for staging (ficr loader 0x10010f6ab, key "PRISM#3020"); its block
+    table layout and the exact BT-staging command order are the only
+    parts still needing a live PRISM.
 
     Decoded header (u32 LE unless noted):
       0x00  version string "v0.0.0.0" (28 B)
       0x1C  pid (0x3020)
       0x20  component count (2)
-      0x30  component 0 size (0x131eb0) ; 0x4C/0x50: main component
-            offset+size (they tile the file exactly)
-      0x64  sub-header magic "CSR-dfu2" (Bluetooth-module DFU image —
-            the "__prism_dfu_bluetooth__" component), 0x6E size u32,
-            0x74 72-B space-padded name "PRISM#3020"
-    Payload layout beyond the header and the wrapper->drop-file
-    derivation are UNRESOLVED (needs PRISM hardware to observe what the
-    app writes to the disk volume) — reader only; do not auto-flash.
+      0x2C/0x30  BT component offset+size (0x64 / 0x131eb0)
+      0x4C/0x50  camera component offset+size (they tile the file exactly)
+      0x64  sub-header magic "CSR-dfu2", size u32 at +0xA (covers the
+            payload after this 16-B sub-header), name at +0x10
+            "PRISM#3020" (space-padded, extends past 0x30)
     """
     version: str
     pid: int
     count: int
+    bt_off: int                # was mis-parsed before: 0x2C is an OFFSET
     comp0_size: int
     bt_size: int
     bt_name: str
     main_offset: int           # second (camera) component start
     main_size: int
+
+    def split(self, data: bytes) -> Dict[str, bytes]:
+        """Return the vendor drop-file names -> exact bytes (verified
+        against the binary: raw slices, byte-for-byte)."""
+        names = {"__prism_dfu_bluetooth__.img": (self.bt_off,
+                                                 self.comp0_size),
+                 "__prism_firmware__.bin": (self.main_offset,
+                                            self.main_size)}
+        out = {}
+        for name, (off, size) in names.items():
+            if off + size > len(data):
+                raise ContainerError(f"{name} slice exceeds wrapper")
+            out[name] = data[off:off + size]
+        if not out["__prism_dfu_bluetooth__.img"].startswith(b"CSR-dfu2"):
+            raise ContainerError("BT slice does not start with CSR-dfu2")
+        return out
 
 
 def parse_prism_update_image(data: bytes) -> PrismUpdateImage:
@@ -233,13 +256,14 @@ def parse_prism_update_image(data: bytes) -> PrismUpdateImage:
     if data[0x64:0x6C] != b"CSR-dfu2":
         raise ContainerError(f"missing CSR-dfu2 sub-header at 0x64 "
                              f"({data[0x64:0x6C]!r})")
-    comp0_size, = struct.unpack_from("<I", data, 0x30)
+    bt_off, comp0_size = struct.unpack_from("<II", data, 0x2C)
     bt_size, = struct.unpack_from("<I", data, 0x6E)
     name = data[0x74:0x74 + 72].decode("ascii", "replace").strip(" \x00")
     main_offset, main_size = struct.unpack_from("<II", data, 0x4C)
     if main_offset + main_size > len(data):
         raise ContainerError("component table exceeds file")
     return PrismUpdateImage(version=version, pid=pid, count=count,
-                            comp0_size=comp0_size, bt_size=bt_size,
+                            bt_off=bt_off, comp0_size=comp0_size,
+                            bt_size=bt_size,
                             bt_name=name, main_offset=main_offset,
                             main_size=main_size)

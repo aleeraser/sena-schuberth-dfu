@@ -99,6 +99,47 @@ def cmd_version(args) -> int:
     return 0
 
 
+def cmd_prism(args) -> int:
+    """PRISM (0x3020): split wrapper + drop-file stage 1 (see prism.py)."""
+    from .prism import (CAMERA_DROP_NAME, VOLUME_MARKER, find_prism_volumes,
+                        stage1_drop, write_archive)
+
+    with open(args.image, "rb") as fh:
+        data = fh.read()
+    paths = write_archive(data, args.archive, log=print)
+    print("stage 1 files match the vendor's Archive layout exactly "
+          "(raw wrapper slices).")
+
+    volume = args.volume
+    if volume is None and not args.split_only:
+        vols = find_prism_volumes()
+        if len(vols) == 1:
+            volume = vols[0]
+        elif vols:
+            print("multiple PRISM-marked volumes mounted:", ", ".join(vols),
+                  "- pass --volume")
+            return 1
+        else:
+            print(f"no mounted volume contains {VOLUME_MARKER!r} at its "
+                  "root; connect the PRISM by USB (powered on) and mount "
+                  f"it, or pass --volume. Only {CAMERA_DROP_NAME} is "
+                  "written; the BT slice stays in the archive dir.")
+            return 0
+    if volume and not args.split_only:
+        if not args.yes:
+            print(f"refusing to write {CAMERA_DROP_NAME} to {volume!r} "
+                  "without --yes")
+            return 2
+        path = stage1_drop(data, volume, log=print)
+        print("Now: wait for the PRISM to flash, power off, then replug "
+              "and power on. The Bluetooth component ("
+              f"{paths['__prism_dfu_bluetooth__.img']}) is NOT flashed by "
+              "this tool yet - stage 2 needs hardware validation "
+              "(ticket 10). Use the vendor app for full updates until "
+              "then.")
+    return 0
+
+
 def cmd_update(args) -> int:
     from .transport import Handle, scan  # lazy: hidapi only for hardware
     from .catalog import (FAMILY_AIROHA, FAMILY_CSR, FAMILY_QCC, FAMILY_SC1,
@@ -287,6 +328,20 @@ def main(argv=None) -> int:
     p.add_argument("product")
     p.add_argument("-o", "--output")
 
+    p = sub.add_parser("prism",
+                       help="PRISM (0x3020): split the wrapper and drop "
+                            "the camera firmware on its USB volume")
+    p.add_argument("--image", required=True, help="downloaded PRISM .img")
+    p.add_argument("--archive", default="prism-archive",
+                   help="directory for the two vendor Archive files "
+                        "(default ./prism-archive)")
+    p.add_argument("--volume", help="mounted PRISM MSC volume; default: "
+                                    "auto-detect via prism.bin marker")
+    p.add_argument("--split-only", action="store_true",
+                   help="only write the archive dir, touch no volume")
+    p.add_argument("--yes", action="store_true",
+                   help="confirm writing the drop file (required)")
+
     p = sub.add_parser("update", help="update a connected device")
     p.add_argument("--image", help="previously downloaded .img file")
     p.add_argument("--yes", action="store_true",
@@ -308,6 +363,7 @@ def main(argv=None) -> int:
 
     handlers = {"detect": cmd_detect, "check": cmd_check, "version": cmd_version,
                 "download": cmd_download, "update": cmd_update,
+                "prism": cmd_prism,
                 "selftest": cmd_selftest, "ui": cmd_ui}
     args = ap.parse_args(argv)
     return handlers[args.cmd](args)
