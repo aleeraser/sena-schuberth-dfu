@@ -310,6 +310,18 @@ for tens of seconds (it is writing flash) — c1b-style blocking reads wait
 through it; pyusb-style capped retries misread this as failure (csr9
 stalled exactly there).
 
+**Packaged-CLI confirmation (2026-12-13)**: the same flow through
+`schuberth-dfu update` took the unit 2.4.0.0 → **2.5.0.0** (server
+latest `SC2-v2.5-build0.img`, sha256
+d63da2aafac8a643df7968668fe02df7ccae4a7e6142eaf7f00f144061befe6b;
+SC2.img 1,076,924 B / vp.bin 5,817,184 B / Submesh_v0.4b4.bin
+1,224,847 B, all MD5s verified pre-flash). The first packaged attempt
+aborted on exactly the silence described above — the product code gave
+up after a 3 s read timeout where the vendor blocks forever — and was
+fixed (commit `f699962`) before the successful run. The aborted attempt
+had staged nothing and committed nothing; device still reported 2.4.0.0
+afterwards.
+
 **Transport timing primitives** (correction): `sub_100108a4f` = single
 1023 B write (0x3ff), returns `not(ret)>>31` as bool; `sub_100108a72` =
 67 B read busy loop (seed reply[2]=0xFF sentinel, retry while [2]==1,
@@ -591,15 +603,14 @@ reboot completes. *(Status 2026-12-10: a real, reproducible device
 behavior — but NOT part of the SC2V2 vendor update flow; kept as
 characterization of the 0x3220 mesh side.)*
 
-## Unknowns / next steps (state 2026-12-10)
+## Unknowns / next steps (state 2026-12-13)
 
 All offline research questions are resolved (tickets 01–11; the earlier
 entries in this section were superseded — see the family sections above).
-What remains is hardware-gated:
+The SC2V2 packaged path is now hardware-proven as well (2.4.0.0 →
+2.5.0.0 through `schuberth-dfu update`, 2026-12-13). What remains is
+hardware-gated:
 
-- Packaged-CLI regression on the SC2V2 (`make regression`, `update
-  --force`): the identical flow flashed via the replay script; the
-  product code path is proven only up to SKIP on hardware.
 - Live validation of the static models: SC1 family (`update_sc1`, incl.
   the 0x21/0x20 session cmds on real SC1 fw), QCC family (`update_qcc`,
   incl. ENTER_DNLD + final-chunk 0x0E), Airoha family (transport-A

@@ -75,3 +75,11 @@ vendor flow — LIVE VERIFIED" supersede it. Kept as history.)*
   verified on hardware up to the SKIP path + device-ID guard; the
   `--force` full re-flash (`make regression`) remains the one open
   item for this ticket.
+- 2026-12-13: CLOSED. The packaged CLI full-flashed the unit, 2.4.0.0 →
+  2.5.0.0 (`update --image firmware/sc2v2-2.5.0.0.img --yes`): all 3
+  images staged, commits status 0, ~50 s reboot, `main version now:
+  2.5.0.0`. First attempt caught a packaged-only bug — the normal
+  tens-of-seconds device silence around 0x05 was treated as a dead link
+  (3 s read timeout) — fixed to vendor-blocking semantics in `f699962`
+  with a flow test. The abort happened before any staging/commit:
+  firmware untouched.

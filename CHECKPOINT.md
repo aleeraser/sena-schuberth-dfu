@@ -1,7 +1,9 @@
 # CHECKPOINT — SCHUBERTH Linux updater: working state
 
-Updated 2026-12-10. Repo clean at `bae2590` (= tag `v0.1.0`, pushed);
-SC2V2 unit updated on hardware 2026-10-19, unplugged since.
+Updated 2026-12-13. Local HEAD is ahead of `origin/main` (`bae2590` =
+tag `v0.1.0`); pushing is Alessandro's call. SC2V2 unit now at
+**2.5.0.0** — updated 2026-12-13 through the packaged CLI, which also
+closed the packaged-path full-flash verification item (§7).
 
 Self-contained takeover state. If you read only one file, read this;
 `docs/analysis/findings.md` is the curated RE knowledge base, this file
@@ -11,14 +13,15 @@ is the *working* state including dead ends and the live experiment log.
 
 Reverse-engineer the SCHUBERTH Bluetooth Device Manager (Windows NSIS
 setup.exe + macOS .pkg, no Linux version) and build a Linux updater.
-The Python package `schuberth_dfu` is complete and unit-tested (55 tests
+The Python package `schuberth_dfu` is complete and unit-tested (56 tests
 pass offline) and ships a **local web UI** (`schuberth-dfu ui`) mirroring
 the vendor app's flow (recognition -> firmware-check -> precaution ->
 update with live log; verified end-to-end against the real device). A
 safety guard (`container.assert_matches_device`) refuses images whose
 device_id does not match the connected PID, in CLI and UI alike. **Ticket 06 is DONE: the real SC2V2 was updated
-2.3.2.1 → 2.4.0.0 on 2026-10-19 with the vendor-exact flow** (findings.md
-"SC2V2 vendor flow — LIVE VERIFIED"). Note the earlier "power/battery
+2.3.2.1 → 2.4.0.0 on 2026-10-19 with the vendor-exact flow, then
+2.4.0.0 → 2.5.0.0 on 2026-12-13 with the packaged `update` command**
+(findings.md "SC2V2 vendor flow — LIVE VERIFIED"). Note the earlier "power/battery
 gate" and "session handshake" model was a misread — the 0x20/0x21/0x22/
 0x0E commands belong to the PRISM family; 0x3217's real flow is a simple
 per-image `0x05 [2=flag] / 0x06 chunks / 0x07` loop for ALL container
@@ -58,13 +61,18 @@ commands; the vendor app needs it too.
 
 - SC2V2, main CSR side PID **0x3217**, Airoha side PID **0x3220**, VID 0x092B.
 - Versions before any successful update: **main 2.3.2.1, submesh 0.4.0.0.4**.
-- Target container: `firmware/sc2v2-2.4.0.0.img` (gitignored; re-fetch with
-  `schuberth-dfu download SC2V2 -o firmware/sc2v2-2.4.0.0.img`) — v2.4-build0,
-  device_id 0x3217, 3 images: `SC2.img` (type 0, 1,075,012 B, magic
-  "CSR-dfu2"), `vp.bin` (type 1, 5,817,184 B), `Submesh_v0.4b4.bin`
-  (type 3, 1,224,847 B). Block idx = container image index (0,1,2).
-- Device state at time of writing: **updated to main 2.4.0.0** (submesh
-  0.4.0.0.4) on 2026-10-19 via the vendor-exact flow (csr11); responsive
+- Target container (latest, server checked 2026-12-13):
+  `firmware/sc2v2-2.5.0.0.img` (gitignored; re-fetch with
+  `schuberth-dfu download SC2V2 -o firmware/sc2v2-2.5.0.0.img`) —
+  v2.5-build0, device_id 0x3217, sha256
+  d63da2aafac8a643df7968668fe02df7ccae4a7e6142eaf7f00f144061befe6b,
+  3 images: `SC2.img` (type 0, 1,076,924 B), `vp.bin` (type 1,
+  5,817,184 B), `Submesh_v0.4b4.bin` (type 3, 1,224,847 B). Block idx =
+  container image index (0,1,2). csr11's target was v2.4-build0 (SC2.img
+  1,075,012 B).
+- Device state at time of writing: **updated to main 2.5.0.0** (submesh
+  0.4.0.0.4) on 2026-12-13 via the packaged CLI (csr11 first took it to
+  2.4.0.0 on 2026-10-19); responsive
   on both interfaces. The "won't power on with USB / status 2 to 0x2x"
   behaviour is the *normal, intended* update state for this family
   (vendor dialog: "SC2 ... Leave it powered off") — see correction below.
@@ -167,6 +175,7 @@ per chunk round-trip, 50 ms gives ~90 ms).
 | **static breakthrough** | PID gate at 0x10004bb7f: `cmp eax,{0x5510,0x5580,0x5570,0x5576,0x3060}; jne 0x10005d2b0` | the whole 0x20/0x22/0x21+0x0E region is PRISM-family only; 0x3217's real path is 0x10005d2b0 (per-image 0x05[2=flag]/0x06/0x07 loop) — everything empirical up to here was chasing a phantom |
 | csr9/csr10 | replay attempts w/ capped retries | stalled at image1 0x05 (device busy writing flash post-commit; capped pyusb retries misread it) — fix: block like vendor c1b |
 | **csr11 — UPDATE SUCCEEDED** | vendor-exact: sleep5, (0x05[b], 0x06xN tight-ack, 0x07)x3, sleep5, 0x08 | staged 1.07/5.82/1.22 MB in 41/156/113 s, all acks+commits status 0; after 0x08 device re-enumerated ~40 s; **version 2.4.0.0**, submesh 0.4.0.0.4. Ticket 06 closed |
+| packaged-CLI v2.5 update (2026-12-13) | `schuberth-dfu update --image firmware/sc2v2-2.5.0.0.img --yes` — product code path | run 1 ABORTED at the first 0x05: the packaged read loop treated 3 s of (normal, flash-prep) device silence as a dead link → fixed in `f699962` (retry empty reads, 120 s idle limit; vendor has no timeouts). run 2: staged 1.08/5.82/1.22 MB, all acks+commits status 0, re-enumerated ~50 s after 0x08, **version 2.5.0.0**. Packaged path hardware-proven; run 1 left firmware untouched (aborted before any commit) |
 
 ### THE "GATE" WAS A PHANTOM (corrected later on 2026-10-19 — device now updated to 2.4.0.0)
 The earlier conclusion ("session handshake 0x20→0x22→0x21 required; our
@@ -210,38 +219,40 @@ skipped: `jne 0x10005d2b0`) → **image loop 0x10005d2b0–0x10005d4cf**
 PID chains → 0x10005f1e2 (0x08 [01 08 00] if did_any; sleep 1) →
 0x100060274 final (reopen handles, re-read versions).
 
-## 7. Repo state and next steps (as of 2026-12-10)
+## 7. Repo state and next steps (as of 2026-12-13)
 
-Everything is committed and pushed (HEAD = `bae2590` = tag `v0.1.0`);
-working tree clean. Since the csr11 hardware success came: tickets
-07/08/09/10 answered (block-table semantics, SC1 flow + `update_sc1`,
-QCC flow + `update_qcc` + APPUHDR5 grammar, PRISM decoded as disk-copy),
-the device-ID safety guard (`container.assert_matches_device`, enforced
-in CLI and UI before any device access), web UI + demo mode
+Local HEAD is ahead of `origin/main` (`bae2590` = tag `v0.1.0`): docs
+refresh `7fa82bd`, the silence fix `f699962`, and this note — pushing
+is Alessandro's call. 56 tests + `selftest` pass offline. Since csr11:
+tickets 07-10 answered (block-table semantics, SC1 flow + `update_sc1`,
+QCC flow + `update_qcc` + APPUHDR5 grammar, PRISM decoded as
+disk-copy), device-ID guard (`container.assert_matches_device`,
+enforced in CLI and UI before any device access), web UI + demo mode
 (`tools/ui_demo.py`) + README screenshot, Makefile, durable venv.
-Behavior on the (now 2.4.0.0) unit, verified 2026-10-20 through the
-packaged CLI: same-version run logs `main: VERSION IS SAME, UPDATE SKIP`;
-a foreign-model image is rejected with `refusing to flash: firmware
-image is for device 0x…`.
 
-### Next steps (in order)
-1. **Open**: `make regression` (= packaged CLI `update --force` on the
-   SC2V2, ~5 min) — the one remaining proof that the *product code
-   path* (not just the identical replay script) can flash. Headset was
-   unplugged as of 2026-10-20 evening (still absent 2026-12-10); plug
-   it in and run. Expect full staging of all 3 images, commits status 0,
-   reboot, "main version now: 2.4.0.0".
-2. SC1 hardware whenever available (0x5622/0x5623/0x5624 or SC1M
+The SC2V2 story is **closed**: on 2026-12-13 the unit went 2.4.0.0 →
+2.5.0.0 through the packaged CLI (`update --image
+firmware/sc2v2-2.5.0.0.img --yes`) — the full flash through the
+*product* code path that csr11 (replay script) had left open. Verified
+behaviors: same-version → `main: VERSION IS SAME, UPDATE SKIP`;
+foreign-model image → `refusing to flash: firmware image is for device
+0x…`; mid-flow silence no longer aborts (§6).
+
+### Next steps (in order — all hardware-gated)
+1. SC1 hardware whenever available (0x5622/0x5623/0x5624 or SC1M
    0x6400): `schuberth-dfu update --image firmware/sc1a-2.1.1.img --yes`
    — the flow is the ticket-08 static model (`update_sc1`); watch for
    0x21/0x50/0x20 replies (status 0 expected; abort is vendor-exact
    behavior on refusal). Closes the last SC1 unknown.
-3. QCC/UCOM hardware whenever available (0x3340/0x3341/0x3420/0x3430):
+2. QCC/UCOM hardware whenever available (0x3340/0x3341/0x3420/0x3430):
    `update_qcc` model (ticket 09) — aborts before flash if the
    ENTER_DNLD/0x0E replies disagree, so first contact is safe.
-4. PRISM hardware (0x3020): capture the wrapper→drop-file transform
+3. PRISM hardware (0x3020): capture the wrapper→drop-file transform
    (ticket 10 ## Answer); until then FAMILY_PRISM stays intentionally
    unwired in the CLI.
+4. Before letting anyone else use the tool: tag/push a release that
+   includes `f699962` — the silence fix matters on real hardware and
+   the `v0.1.0` tag predates it.
 
 ## 8. Code map (`schuberth_dfu/`)
 

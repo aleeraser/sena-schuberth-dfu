@@ -13,7 +13,8 @@ their SHA-256s recorded in findings.md).
 implemented from the vendor binary, awaiting their hardware.** A real
 SC2V2 (092b:3217 + 092b:3220) was updated **2.3.2.1 → 2.4.0.0** with
 the vendor-exact flow (2026-10-19, see findings.md "SC2V2 vendor flow —
-LIVE VERIFIED"). The SC2V2 update runs over raw USB because the vendor's
+LIVE VERIFIED"), then **2.4.0.0 → 2.5.0.0** through this tool's own
+`update` command (2026-12-13). The SC2V2 update runs over raw USB because the vendor's
 HID report descriptors are malformed and the Linux kernel HID stack
 cannot drive them. Detection, manifest lookup, firmware download +
 container MD5 verification, a device-ID safety guard (an image built for
@@ -82,7 +83,7 @@ Product names are the internal catalog keys (see
 | Product | PID | Family | Status |
 |---|---|---|---|
 | SC2 | 0x3170 | CSR | flow implemented (experimental, untested on hw) |
-| SC2V2 | 0x3217 | CSR | **updated a live device 2.3.2.1 → 2.4.0.0** (vendor-exact flow) |
+| SC2V2 | 0x3217 | CSR | **updated a live device 2.3.2.1 → 2.4.0.0 → 2.5.0.0** (vendor-exact flow; 2.5.0.0 through `schuberth-dfu update`) |
 | SC1A / SC10U / SC1S | 0x5622 / 0x5623 / 0x5624 | SC1 | static vendor model implemented + sim-tested; live hw test pending |
 | SC1M | 0x6400 | SC1 | same generic flow (device_id from its v1.1 container); hw test pending |
 | ST1/S1/M1 EVO/C30/… | various | Airoha | command+block loop implemented (untested on hw) |
