@@ -134,6 +134,21 @@ def test_sc2v2_full_update_streams_all_images(monkeypatch):
     assert main.cmds == [0x01] + expected + [0x08, 0x01]
 
 
+def test_sc2v2_survives_device_silence(monkeypatch):
+    # Live 0x3217 goes silent for tens of seconds around flash ops; the
+    # packaged 2026-12-13 hardware run wrongly treated a 3 s silence as a
+    # dead link and aborted (vendor c1b blocks with no timeout at all).
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    from schuberth_dfu.sc2flow import update_sc2v2
+    from schuberth_dfu.sim import FakeSc2V2
+    data, container, blobs = sc2v2_container()
+    main = FakeSc2V2(version=(2, 3, 2, 1))
+    main.silence = 60                      # first 60 reads answer nothing
+    assert update_sc2v2(main, container, data) is True
+    assert main.applied == list(blobs)
+    assert main.reboots == 1
+
+
 def test_sc2v2_no_session_cmds_or_last_chunk(monkeypatch):
     # 0x20/0x21/0x22 + 0x0E are PRISM-family cmds; the old model wrongly
     # sent them on 0x3217 (2026-10-19 detour, see findings.md) — never again.

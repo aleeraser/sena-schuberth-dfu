@@ -155,6 +155,7 @@ class FakeSc2V2:
         self.eof = False                  # saw a 0x0E writeLAST
         self._pending = None
         self._busy = False
+        self.silence = 0                  # first N reads answer nothing
 
     def close(self):
         pass
@@ -188,6 +189,9 @@ class FakeSc2V2:
         self._pending = bytes(rep)
 
     def read_bulk(self, timeout_ms=3000):
+        if self.silence > 0:
+            self.silence -= 1
+            return b""
         rep = self._pending
         if self._busy and rep is not None:
             self._busy = False

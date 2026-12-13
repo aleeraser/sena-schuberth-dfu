@@ -72,23 +72,33 @@ class MeshLink:
     """
 
     def __init__(self, handle, *, busy_delay: float = 0.1,
-                 busy_retries: int = 1000):
+                 busy_retries: int = 1000, idle_limit: float = 120.0):
         self.h = handle
         self.busy_delay = busy_delay
         self.busy_retries = busy_retries
+        self.idle_limit = idle_limit
 
     def _await_ok(self, read: Callable[[], bytes],
                   cmd: Optional[int] = None) -> bytes:
-        for _ in range(self.busy_retries):
+        # Vendor c1b/a72 model: block, no timeout. Live 0x3217 goes silent
+        # for tens of seconds around 0x05/commits (flash writes, boot);
+        # only a long total silence means the link is really gone.
+        idle_deadline = time.monotonic() + self.idle_limit
+        busy = 0
+        while time.monotonic() < idle_deadline:
             rep = read()
             if rep == b"":
-                raise Sc2Error("device stopped answering (link dead?)")
+                continue  # silence: keep waiting (read_bulk blocks ~3 s)
+            busy = 0
             if cmd is not None and (len(rep) <= 2 or rep[1] != cmd):
                 continue  # stale pushed frame: live EP1 lags one push behind
             if len(rep) >= 3 and rep[2] != 1:
                 return rep
+            busy += 1
+            if busy > self.busy_retries:
+                raise Sc2Error("device stuck busy (reply[2]==1)")
             time.sleep(self.busy_delay)
-        raise Sc2Error("device stuck busy (reply[2]==1)")
+        raise Sc2Error("device stopped answering (link dead?)")
 
     def bulk(self, cmd: int, params: bytes = b"", *,
              echo: bool = False) -> bytes:
