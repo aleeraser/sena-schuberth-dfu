@@ -31,7 +31,7 @@ detect:
 # Full re-flash of the connected device with the known-good SC2V2 image.
 # Requires the headset plugged in; takes ~5 minutes.
 regression:
-	$(BIN)/schuberth-dfu update --image firmware/sc2v2-2.4.0.0.img --yes --force
+	$(BIN)/schuberth-dfu update --image firmware/sc2v2-2.5.0.0.img --yes --force
 
 # Install the udev rule (once per machine; then no root is needed).
 udev:
