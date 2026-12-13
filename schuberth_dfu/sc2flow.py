@@ -13,26 +13,29 @@ SC2V2 (0x3217) flow, LIVE-VERIFIED 2026-10-19 (real device upgraded
      (0x10005f1e2, gated on "did anything") and sleep(1); the device
      re-enumerates itself and the app reopens the handles.
 
-Superseded (see findings.md): the 0x20/0x22/0x21 "session handshake", the
-0x0E last-chunk cmd, and per-image 0x08/0x0A pairs belong to the PRISM
-family (PIDs 0x5510/0x5580/0x5570/0x5576/0x3060) — the vendor skips that
-whole branch for every other PID via the gate at 0x10004bb85. A device
-answer status 2 to 0x2x is therefore normal on 0x3217, not a power gate.
-All frames are [01 cmd ...] zero-padded to 1023 B; sub_100108c1b never
+Superseded (see findings.md): the 0x20/0x22/0x21 "session handshake" and
+per-image 0x08/0x0A pairs belong to the branch at 0x10004bb85
+(0x55xx/0x3060); a device answer status 2 to 0x2x on 0x3217 is normal,
+not a power gate. 0x0E (write-last) is used by the QCC family (ticket
+09). All frames are [01 cmd ...] zero-padded to 1023 B; sub_100108c1b never
 writes FF into the frame (the FF sentinel is in the reply buffer).
 
-The older update_sc2()/mesh-loop code models other device families
-(SC1/PRISM tickets, UNVERIFIED) and is retained unchanged.
+The old mesh-loop model of update_sc2 was disproven statically: the
+classic SC2 (0x3170) fails every PID test in the dispatch chain and the
+gate at 0x10004bb7f (`cmp 0x3060; jne 0x10005d2b0` — only
+0x3060/0x5510/0x5580/0x5570/0x5576 branch away, at 0x10004bb85), so
+0x3170 reaches the SAME staging branch 0x10005d2b0 verified live on
+0x3217. update_sc2 is now an alias of update_sc2v2; 0x3170 additionally
+gets a post-update language step (0x10005d4f1 -> 0x10005d590) that is
+not part of flashing. Transport-C primitives were dropped with the
+model (see git history).
 """
 from __future__ import annotations
 
 import time
-from typing import Callable, List, Optional
+from typing import Callable, Optional
 
 from .container import SENAContainer, parse_qcc_partitions
-from .transport import Device, Handle, scan
-
-DFU_MESH_PIDS = frozenset({0x3160, 0x3220, 0x6500, 0x6501, 0x6511})
 
 CMD_NOP = 0x00
 CMD_VERSION = 0x01
@@ -127,26 +130,6 @@ class MeshLink:
         rep = self._await_ok(self.h.read_mesh)
         if rep[2] != 0:
             raise Sc2Error(f"write ack result={rep[2]}")
-
-
-def find_mesh_handle(*, retries: int = 20, delay: float = 1.0,
-                     log: Optional[Callable[[str], None]] = None,
-                     opener: Callable = Handle) -> Handle:
-    """Poll for the DFU-mode interface (the app's 'Find Mesh' step).
-
-    DFU-mode PIDs are update interfaces, not catalog products, so scan()
-    is told to accept them explicitly.
-    """
-    for i in range(retries):
-        for d in scan(extra_pids=DFU_MESH_PIDS):
-            if d.product_id in DFU_MESH_PIDS:
-                if log:
-                    log(f"mesh DFU interface up: PID {d.product_id:#06x}")
-                return opener(d)
-        if log:
-            log(f"Find Mesh: retry {i + 1}/{retries}")
-        time.sleep(delay)
-    raise Sc2Error("mesh DFU interface never appeared")
 
 
 def read_version(link: MeshLink, *, echo: bool = False) -> tuple:
@@ -405,62 +388,17 @@ def parse_container_version(version: str) -> tuple:
     return tuple((parts + [0, 0, 0, 0])[:4])
 
 
-def update_image(link: MeshLink, data: bytes, image,
-                 progress: Optional[Callable[[int, int], None]] = None) -> None:
-    blob = image.blob(data)
-    for off in range(0, len(blob), MESH_CHUNK_LEN):
-        link.write_chunk(blob[off:off + MESH_CHUNK_LEN])
-        if progress:
-            progress(min(off + MESH_CHUNK_LEN, len(blob)), len(blob))
-
-
-def update_sc2(handle: Handle, container: SENAContainer, data: bytes,
-               images: Optional[List] = None,
+def update_sc2(main_handle, container, data: bytes,
                log: Optional[Callable[[str], None]] = None,
-               mesh_opener: Callable[[], Handle] = find_mesh_handle,
-               force: bool = False) -> bool:
-    """Run the SC2 flow. `images` selects container images, in order;
-    default = all, in container order (UNVERIFIED ordering assumption).
-    `mesh_opener` finds/opens the DFU interface (injectable for tests).
-    Returns False (nothing written) if the device already reports the
-    container's version, unless `force`."""
-    log = log or (lambda s: None)
-    link = MeshLink(handle)
-
-    ver = read_version(link)
-    log(f"device version: {'.'.join(map(str, ver))}")
-    target = parse_container_version(container.version)
-    if ver == target and not force:
-        log(f"VERSION IS SAME, {'.'.join(map(str, ver))} UPDATE SKIP")
-        return False
-    log(f"target version: {'.'.join(map(str, target))}")
-    log("Qcc Mesh Update start")
-    link.bulk(CMD_START)
-
-    log("Find Mesh")
-    mesh_handle = mesh_opener()
-    try:
-        link = MeshLink(mesh_handle)
-        rv = link.bulk(CMD_RV)[3]
-        log(f"rV = {rv}")
-        log("Qcc Mesh Update start VP")
-        link.bulk(CMD_START)
-
-        link.mesh(CMD_NOP)
-        link.mesh(CMD_MESH_VERSION)
-        for image in (images if images is not None else container.images):
-            log(f"writing image type={image.type} size={image.size:#x} "
-                f"name={image.name or '-'}")
-            update_image(link, data, image,
-                         progress=lambda done, total: log(
-                             f"  {done * 100 // total}%") if done == total else None)
-            link.mesh(CMD_RUNLOADER)
-            link.mesh(CMD_REBOOT)
-            mesh_handle.close()
-            log("Find Mesh (next phase)")
-            mesh_handle = mesh_opener()
-            link = MeshLink(mesh_handle)
-    finally:
-        mesh_handle.close()
-    log("done")
-    return True
+               force: bool = False,
+               reopen: Optional[Callable[[], object]] = None) -> bool:
+    """Classic SC2 (0x3170): alias of the SC2V2 staging flow. The vendor
+    dispatch sends every PID except {0x3060, 0x5510, 0x5580, 0x5570,
+    0x5576} through the gate at 0x10004bb7f into staging branch
+    0x10005d2b0 — the branch live-verified on 0x3217 — so 0x3170 speaks
+    the identical 0x01/0x05/0x06/0x07/0x08 protocol. Its only extra step
+    is a post-update unit-language set (0x10005d4f1 -> 0x10005d590), not
+    flashing. The earlier mesh-loop model here was wrong (module
+    docstring); 0x3170 hardware was never available to confirm."""
+    return update_sc2v2(main_handle, container, data, log=log,
+                        force=force, reopen=reopen)

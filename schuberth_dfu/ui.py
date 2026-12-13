@@ -133,9 +133,9 @@ def default_update(dev: DeviceInfo, image_path: str, force: bool,
         + ", ".join(i.name or str(i.type) for i in container.images))
     fam = dev.family
     try:
-        if dev.product_id == 0x3217 or fam in (FAMILY_SC1, FAMILY_QCC):
+        if fam in (FAMILY_CSR, FAMILY_SC1, FAMILY_QCC):
             from .rawusb import RawHandle
-            if dev.product_id == 0x3217:
+            if fam == FAMILY_CSR:
                 from .sc2flow import update_sc2v2 as flow
             elif fam == FAMILY_SC1:
                 from .sc2flow import update_sc1 as flow
@@ -143,10 +143,6 @@ def default_update(dev: DeviceInfo, image_path: str, force: bool,
                 from .sc2flow import update_qcc as flow
             flow(RawHandle(dev.product_id), container, data, log=log,
                  force=force, reopen=lambda: RawHandle(dev.product_id))
-        elif fam == FAMILY_CSR:
-            from .sc2flow import update_sc2
-            update_sc2(_hid_handle(dev.product_id), container, data, log=log,
-                       force=force)
         elif fam == FAMILY_AIROHA:
             from .airodfu import Link, update_image
             link = Link(_hid_handle(dev.product_id))

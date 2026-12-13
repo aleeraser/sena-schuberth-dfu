@@ -21,7 +21,8 @@ FAMILY_QCC = "qcc"
 # Device family per PID, from the update-flow dispatch in
 # -[UpdateViewController threadMethodUpdate:] (findings.md).
 _FAMILIES = {
-    0x3170: FAMILY_CSR,       # SC2
+    0x3170: FAMILY_CSR,       # SC2 (dispatch gate 0x10004bb7f: same
+                              # staging branch as 0x3217, statically)
     0x3217: FAMILY_CSR,       # SC2V2 (recovered from container model id)
     0x321B: FAMILY_QCC_MESH,  # QCC_SC2
     0x3020: FAMILY_PRISM,     # PRISM

@@ -142,7 +142,11 @@ def cmd_update(args) -> int:
           + ", ".join(f"{i.name or i.type}" for i in container.images))
 
     if fam not in (FAMILY_AIROHA, FAMILY_CSR, FAMILY_SC1, FAMILY_QCC):
-        print(f"family {fam!r} update flow not implemented")
+        if fam == "prism":
+            print("PRISM updates via USB volume drop-files: "
+                  "see `schuberth-dfu prism`.")
+        else:
+            print(f"family {fam!r} update flow not implemented")
         return 2
 
     if not args.yes:
@@ -153,14 +157,18 @@ def cmd_update(args) -> int:
     def log(msg: str) -> None:
         print(msg, flush=True)
 
-    if dev.product_id == 0x3217 or fam in (FAMILY_SC1, FAMILY_QCC):
-        # SC2V2/SC1/QCC: kernel HID path unusable (malformed descriptors) ->
+    if fam in (FAMILY_CSR, FAMILY_SC1, FAMILY_QCC):
+        # CSR/SC1/QCC: kernel HID path unusable (malformed descriptors) ->
         # raw USB control/interrupt transfers; needs the udev rule or root
         # (hid-generic detach). The whole update runs on the main
         # interface (companion PIDs like 0x3220 are not touched).
         from .rawusb import RawHandle, RawUsbError
-        if dev.product_id == 0x3217:
+        if fam == FAMILY_CSR:
             from .sc2flow import Sc2Error, update_sc2v2 as update_flow
+            if dev.product_id == 0x3170:
+                log("classic SC2: same staging flow as SC2V2 "
+                    "(dispatch proof 0x10004bb7f); never run on real "
+                    "SC2 hardware — report anything odd")
         elif fam == FAMILY_SC1:
             from .sc2flow import Sc2Error, update_sc1 as update_flow
             log("SC1 family: flow derived from the vendor binary "
@@ -180,28 +188,19 @@ def cmd_update(args) -> int:
         return 0
 
     with Handle(dev) as handle:
-        if fam == FAMILY_CSR:
-            from .sc2flow import Sc2Error, update_sc2
-            try:
-                update_sc2(handle, container, data, log=log,
-                           force=args.force)
-            except Sc2Error as exc:
-                print(f"SC2 flow failed: {exc}")
-                return 1
-        else:
-            from .airodfu import AirohaError, Link, update_image
-            link = Link(handle)
-            try:
-                for img in container.images:
-                    log(f"writing {img.name or img.type} ({img.size} bytes)")
-                    update_image(link, data, img,
-                                 progress=lambda d, t: print(
-                                     f"\r {d * 100 // t}%", end="", flush=True),
-                                 log=log)
-                print()
-            except AirohaError as exc:
-                print(f"\nAiroha flow failed: {exc}")
-                return 1
+        from .airodfu import AirohaError, Link, update_image
+        link = Link(handle)
+        try:
+            for img in container.images:
+                log(f"writing {img.name or img.type} ({img.size} bytes)")
+                update_image(link, data, img,
+                             progress=lambda d, t: print(
+                                 f"\r {d * 100 // t}%", end="", flush=True),
+                             log=log)
+            print()
+        except AirohaError as exc:
+            print(f"\nAiroha flow failed: {exc}")
+            return 1
     log("update complete")
     return 0
 
@@ -210,7 +209,7 @@ def cmd_selftest(args) -> int:
     """Exercise both update flows against simulated devices (no hardware)."""
     import os
     from .container import parse_sena_container
-    from .sim import FakeAiroha, FakeSc2, build_container
+    from .sim import FakeAiroha, build_container
 
     blobs = [os.urandom(4000), os.urandom(700)]
     data = build_container(blobs=blobs)
@@ -230,14 +229,20 @@ def cmd_selftest(args) -> int:
     assert bytes(dev.written) == b"".join(blobs), "airoha sim data mismatch"
     print("  OK: all bytes + CRCs verified, VERIFY/GET_DFU_RESULT sent")
 
-    print("sc2 flow (transports B+C, 61B chunks, Find Mesh):")
-    normal, mesh = FakeSc2(), FakeSc2(busy_once=True)
+    print("sc2 flow (0x3170 = alias of the live-verified staging flow; "
+          "statically confirmed via dispatch gate 0x10004bb7f):")
     from .sc2flow import update_sc2
-    update_sc2(normal, container, data,
-               log=lambda s: print(f"  [{s}]") if "Mesh" in s or "version" in s else None,
-               mesh_opener=lambda: mesh)
-    assert mesh.chunks == b"".join(blobs), "sc2 sim data mismatch"
-    print("  OK: all bytes transferred, busy-retry handled")
+    from .sim import FakeSc2V2
+    sc2blob = os.urandom(900)
+    sc2data = build_container(version=b"v1.5-build0", device_id=0x3170,
+                              blobs=[sc2blob], names=[b"SC2.img"], types=[0])
+    sc2c = parse_sena_container(sc2data)
+    same = FakeSc2V2(version=(1, 5, 0, 0), target=(1, 5, 0, 0))
+    assert update_sc2(same, sc2c, sc2data, log=lambda s: None) is False
+    dev2 = FakeSc2V2(version=(1, 4, 0, 0), target=(1, 5, 0, 0))
+    assert update_sc2(dev2, sc2c, sc2data, log=lambda s: None) is True
+    assert dev2.applied == [sc2blob] and dev2.version == (1, 5, 0, 0)
+    print("  OK: same-version skip + full stage/commit cycle on the sim")
 
     print("sc2v2 flow (live-verified: every image via transport B, "
           "0x05/0x06xN/0x07 per image, one final 0x08):")
